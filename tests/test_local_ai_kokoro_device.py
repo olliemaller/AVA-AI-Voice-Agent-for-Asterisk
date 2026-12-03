@@ -67,3 +67,26 @@ def test_local_model_follows_available_device(backend_module, monkeypatch, cuda,
     assert model.device == expected
     assert model.evaluated is True
     assert backend.pipeline.model is model
+
+
+class _RecordingPipeline:
+    def __init__(self):
+        self.voices = []
+
+    def __call__(self, text, voice=None):
+        self.voices.append(voice)
+        return iter(())
+
+
+@pytest.mark.parametrize("have_file", [True, False])
+def test_local_voice_file_used_when_present(backend_module, have_file):
+    mod, model_dir = backend_module
+    (model_dir / "voices").mkdir()
+    if have_file:
+        (model_dir / "voices" / "af_heart.pt").write_bytes(b"")
+    backend = mod.KokoroTTSBackend(voice="af_heart", model_path=str(model_dir))
+    backend._initialized = True
+    backend.pipeline = _RecordingPipeline()
+    backend.synthesize("Hello")
+    expected = str(model_dir / "voices" / "af_heart.pt") if have_file else "af_heart"
+    assert backend.pipeline.voices == [expected]
