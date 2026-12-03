@@ -1576,6 +1576,13 @@ const ToolForm = ({ config, contexts, hangupUsage, onChange, onContextsChange, o
                                         onChange={(e) => updateNestedConfig('transfer', 'defer_until_playback_complete', e.target.checked)}
                                         className="mb-0 border border-border rounded-lg p-3 bg-background/50"
                                     />
+                                    <FormSwitch
+                                        label="Transfer When Promised"
+                                        description="Pipelines only. If the AI says it is putting the caller through (or transferring or connecting them) and names exactly one destination, but does not call blind_transfer, transfer to that destination. Off by default."
+                                        checked={config.transfer?.promise_guard ?? false}
+                                        onChange={(e) => updateNestedConfig('transfer', 'promise_guard', e.target.checked)}
+                                        className="mb-0 border border-border rounded-lg p-3 bg-background/50"
+                                    />
                                     <TransferHandoffFields
                                         value={config.transfer?.handoff}
                                         disabled={config.transfer?.defer_until_playback_complete === false}
