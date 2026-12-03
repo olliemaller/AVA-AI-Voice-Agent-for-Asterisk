@@ -1191,6 +1191,7 @@ tools:
     enabled: true
     technology: "PJSIP"                    # Channel technology for direct extension dialing
     defer_until_playback_complete: true    # Speak handoff text before blind/live/attended transfer actions
+    promise_guard: false                   # Pipelines: transfer when the AI promises one but skips blind_transfer
     deferred_strategy: "drain_then_dial"   # Or "predial_then_bridge" to dial while handoff audio plays
     deferred_audio_drain_timeout_sec: 15   # Safety ceiling; timeout cancels the transfer and resumes the AI
     deferred_audio_drain_quiet_ms: 500     # Require this much quiet after the caller-facing queue drains
@@ -1906,6 +1907,8 @@ docker logs ai_engine | grep "request_transcript"
 ### Transfer Not Working
 
 **Symptom**: AI says "I'll transfer you" but nothing happens
+
+If the log shows no `blind_transfer` call at all, the model spoke the promise instead of calling the tool. Some local models do this often. For modular pipelines, turn on **Tools → Transfer → Transfer When Promised** (`tools.transfer.promise_guard: true`): when a reply says "putting you through", "transferring you" or "connecting you" and names exactly one configured destination (by key or description), and `blind_transfer` is allowed for the Agent, AVA runs `blind_transfer` to that destination and logs `Pipeline promised a transfer without calling blind_transfer; transferring`. Replies that name no destination or more than one are left alone.
 
 **Checks**:
 ```bash

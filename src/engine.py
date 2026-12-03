@@ -9234,6 +9234,56 @@ class Engine:
                 )
             raise
 
+    _TRANSFER_PROMISE_RE = re.compile(
+        r"\b(?:put(?:ting)?\s+you\s+through|transfer(?:ring)?\s+you|connect(?:ing)?\s+you)\b",
+        re.IGNORECASE,
+    )
+
+    @staticmethod
+    def _pipeline_transfer_promise_call(
+        assistant_text: str,
+        transfer_cfg: Any,
+        allowed_tools: Any,
+    ) -> Optional[Dict[str, Any]]:
+        """A blind_transfer call for a spoken transfer promise the model made without calling the tool.
+
+        Opt-in via ``tools.transfer.promise_guard``. Fires only when the reply promises a transfer
+        ("putting you through", "transferring you", "connecting you"), blind_transfer is allowed for
+        the call, and the reply names exactly one configured destination (by key or description).
+        """
+        if not isinstance(transfer_cfg, dict):
+            return None
+        if not transfer_cfg.get("enabled") or not transfer_cfg.get("promise_guard"):
+            return None
+        if "blind_transfer" not in set(allowed_tools or []):
+            return None
+        if not Engine._TRANSFER_PROMISE_RE.search(assistant_text or ""):
+            return None
+
+        def _norm(value: Any) -> str:
+            return " ".join(re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).split())
+
+        said = f" {_norm(assistant_text)} "
+        hits = []
+        for key, dest in (transfer_cfg.get("destinations") or {}).items():
+            if not isinstance(dest, dict):
+                continue
+            names = {_norm(key)}
+            description = _norm(dest.get("description"))
+            if description:
+                names.add(description)
+                names.add(description.removeprefix("the "))
+            if any(name and f" {name} " in said for name in names):
+                hits.append(str(key))
+        if len(hits) != 1:
+            return None
+        return {
+            "id": f"transfer-promise-{uuid.uuid4().hex[:12]}",
+            "name": "blind_transfer",
+            "parameters": {"destination": hits[0]},
+            "type": "function",
+        }
+
     @staticmethod
     def _is_pipeline_farewell_without_tool(
         user_text: str,
@@ -18817,7 +18867,20 @@ class Engine:
                                 tools_cfg = (
                                     self._tool_config_for_session(session).get("tools") or {}
                                 )
-                                if self._is_pipeline_farewell_without_tool(
+                                promised = self._pipeline_transfer_promise_call(
+                                    response_text,
+                                    tools_cfg.get("transfer"),
+                                    (llm_options or {}).get("tools"),
+                                )
+                                if promised:
+                                    logger.warning(
+                                        "Pipeline promised a transfer without calling blind_transfer; transferring",
+                                        call_id=call_id,
+                                        pipeline=pipeline_label,
+                                        destination=promised["parameters"]["destination"],
+                                    )
+                                    tool_calls = [promised]
+                                elif self._is_pipeline_farewell_without_tool(
                                     transcript_text,
                                     response_text,
                                     resolve_hangup_policy(tools_cfg),
@@ -18832,7 +18895,8 @@ class Engine:
                                         reason="pipeline_farewell_without_tool",
                                         call_outcome="agent_hangup",
                                     )
-                                return
+                                if not tool_calls:
+                                    return
 
                             # Fall through to tool execution below if tool calls were found
                         else:
@@ -18881,6 +18945,20 @@ class Engine:
                         else:
                             response_text = (str(llm_result) or "").strip()
                             tool_calls = []
+                        if not tool_calls and response_text:
+                            promised = self._pipeline_transfer_promise_call(
+                                response_text,
+                                (self._tool_config_for_session(session).get("tools") or {}).get("transfer"),
+                                (llm_options or {}).get("tools"),
+                            )
+                            if promised:
+                                logger.warning(
+                                    "Pipeline promised a transfer without calling blind_transfer; transferring",
+                                    call_id=call_id,
+                                    pipeline=pipeline_label,
+                                    destination=promised["parameters"]["destination"],
+                                )
+                                tool_calls = [promised]
 
                     # Contexts are the source of truth for tool allowlisting: enforce at execution time too.
                     allowed_tools: set[str] = set()
