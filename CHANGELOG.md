@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Opt-in `tools.transfer.promise_guard` (Admin **Tools → Transfer → Transfer When Promised**, default off) for modular pipelines: when the LLM reply promises a transfer ("putting you through", "transferring you", "connecting you") and names exactly one configured transfer destination but omits the `blind_transfer` call, the engine runs `blind_transfer` to that destination. Applies to streaming and serial pipeline turns, only when the Agent allows `blind_transfer`; replies naming no or several destinations are unchanged.
 - Conversation completion destinations for `hangup_call.next_step`, global/Agent Admin controls, opt-in survey guidance, and custom dialplan destinations for mid-call blind transfers (#904). Existing calls retain farewell-and-hangup defaults; uncertain redirects preserve caller ownership.
 
 ## [7.7.5] - 2026-11-25
