@@ -19416,6 +19416,10 @@ class Engine:
 
                                     if deferred_action:
                                         transfer_message = str(result.get("message") or "").strip()
+                                        # The reply already promised this transfer ("putting you through to ..."),
+                                        # so don't speak the tool's handoff line as well.
+                                        if transfer_message and Engine._TRANSFER_PROMISE_RE.search(response_text or ""):
+                                            transfer_message = ""
                                         if transfer_message:
                                             try:
                                                 conversation_history.append(_ts_msg("assistant", transfer_message))
