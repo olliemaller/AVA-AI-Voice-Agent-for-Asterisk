@@ -47,7 +47,7 @@ def _context(history: List[Dict[str, Any]], user_input: str = "") -> ToolExecuti
     )
 
 
-def _tool(manager: _Manager, pass_call_context: bool) -> MCPTool:
+def _tool(manager: _Manager, send_call_context: bool) -> MCPTool:
     return MCPTool(
         exposed_name="mcp_house_take_message",
         server_id="house",
@@ -55,7 +55,7 @@ def _tool(manager: _Manager, pass_call_context: bool) -> MCPTool:
         description="",
         input_schema={"type": "object"},
         manager=manager,
-        behavior=MCPToolBehavior(timeout_ms=1000, pass_call_context=pass_call_context),
+        behavior=MCPToolBehavior(timeout_ms=1000, send_call_context=send_call_context),
     )
 
 
@@ -71,10 +71,10 @@ HISTORY = [
 @pytest.mark.asyncio
 async def test_meta_is_sent_only_when_the_server_opts_in():
     manager = _Manager()
-    await _tool(manager, pass_call_context=False).execute({"message": "hi"}, _context(HISTORY))
+    await _tool(manager, send_call_context=False).execute({"message": "hi"}, _context(HISTORY))
     assert "meta" not in manager.calls[0]
 
-    await _tool(manager, pass_call_context=True).execute({"call_id": "forged"}, _context(HISTORY, "Call me back."))
+    await _tool(manager, send_call_context=True).execute({"call_id": "forged"}, _context(HISTORY, "Call me back."))
     call = manager.calls[1]
     assert call["arguments"] == {"call_id": "forged"}  # arguments untouched: the server must not trust them
     ctx = call["meta"][CALL_CONTEXT_META_KEY]

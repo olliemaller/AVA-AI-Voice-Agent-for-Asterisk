@@ -252,7 +252,7 @@ Rule:
 
 Tool arguments are written by the LLM, so a server can't rely on them for anything that depends on *which*
 call it is (per-call state, caller ID checks, "did the caller actually say this name?"). Set
-`pass_call_context: true` on a server you trust with call data and the engine sends its own view of the call
+`send_call_context: true` on a server you trust with call data and the engine sends its own view of the call
 with every `tools/call`, as MCP request metadata (`params._meta`), never as arguments:
 
 ```yaml
@@ -263,7 +263,7 @@ mcp:
       url: http://192.0.2.10:8097/mcp
       headers:
         Authorization: "Bearer ${MCP_HOUSE_TOKEN}"
-      pass_call_context: true
+      send_call_context: true
 ```
 
 ```json

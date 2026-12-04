@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- MCP servers can opt in to the engine's own view of the call with `pass_call_context: true`: call id, caller ID, called number, Agent and the caller's transcript so far travel with each `tools/call` as request metadata (`_meta["ava/call"]`), never as LLM-written arguments, so a server can keep per-call state and check what the caller actually said. Off by default.
+- MCP servers can opt in to the engine's own view of the call with `send_call_context: true`: call id, caller ID, called number, Agent and the caller's transcript so far travel with each `tools/call` as request metadata (`_meta["ava/call"]`), never as LLM-written arguments, so a server can keep per-call state and check what the caller actually said. Off by default.
 - OpenAI Realtime full-agent GA providers support opt-in Semantic VAD/eagerness and input noise reduction with optional strength through aligned Admin UI, save validation and runtime payloads. Existing Server VAD defaults and other providers remain unchanged; unsupported Push to Talk is no longer offered (#926).
 - Conversation completion destinations for `hangup_call.next_step`, global/Agent Admin controls, opt-in survey guidance, and custom dialplan destinations for mid-call blind transfers (#904). Existing calls retain farewell-and-hangup defaults; uncertain redirects preserve caller ownership.
 

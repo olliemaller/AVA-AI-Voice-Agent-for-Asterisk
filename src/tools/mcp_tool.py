@@ -47,7 +47,7 @@ class MCPToolBehavior:
     timeout_ms: Optional[int] = None
     slow_response_threshold_ms: Optional[int] = None
     slow_response_message: Optional[str] = None
-    pass_call_context: bool = False
+    send_call_context: bool = False
 
 
 CALL_CONTEXT_META_KEY = "ava/call"
@@ -138,7 +138,7 @@ class MCPTool(Tool):
 
         timeout_ms = self._behavior.timeout_ms
         call_kwargs: Dict[str, Any] = {}
-        if self._behavior.pass_call_context:
+        if self._behavior.send_call_context:
             call_kwargs["meta"] = await call_context_meta(context)
         result = await self._manager.call_tool(
             server_id=self._server_id,
