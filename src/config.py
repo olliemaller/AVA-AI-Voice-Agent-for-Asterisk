@@ -1048,6 +1048,9 @@ class MCPServerConfig(BaseModel):
     restart: MCPServerRestartConfig = Field(default_factory=MCPServerRestartConfig)
     defaults: MCPServerDefaultsConfig = Field(default_factory=MCPServerDefaultsConfig)
     tools: List[MCPToolConfig] = Field(default_factory=list)  # optional allowlist; if empty => expose all discovered
+    # Send the call's engine-known context (call id, caller ID, Agent, caller transcript) with each tools/call
+    # as MCP request metadata (params._meta["ava/call"]). Off by default: only for servers you trust with it.
+    pass_call_context: bool = Field(default=False)
 
 
 class MCPConfig(BaseModel):
