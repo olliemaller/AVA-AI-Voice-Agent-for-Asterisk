@@ -1718,7 +1718,11 @@ class _RecordingTransferTool(Tool):
     async def execute(self, parameters, context):
         self.calls.append(dict(parameters))
         self.called.set()
-        return {"status": "success", "message": "transferring"}
+        return {
+            "status": "success",
+            "message": "Transferring you to Maxwell now.",
+            "deferred_transfer": {"kind": "transfer", "id": "promise-test"},
+        }
 
 
 @pytest.mark.asyncio
@@ -1786,6 +1790,8 @@ async def test_pipeline_transfer_promise_guard_executes_blind_transfer(monkeypat
     engine.ari_client.hangup_channel = AsyncMock(return_value=True)
     engine.playback_manager.play_audio = AsyncMock(return_value="promise-playback")
     engine.playback_manager.wait_for_playback_end = AsyncMock(return_value=True)
+    announce = AsyncMock()
+    monkeypatch.setattr(engine, "_speak_pipeline_transfer_announcement", announce)
 
     session = CallSession(call_id="pipeline-transfer-promise", caller_channel_id="pipeline-transfer-promise")
     session.pipeline_name = "promise"
@@ -1799,6 +1805,9 @@ async def test_pipeline_transfer_promise_guard_executes_blind_transfer(monkeypat
         if guard_on:
             await asyncio.wait_for(tool.called.wait(), timeout=5)
             assert tool.calls == [{"destination": "maxwell"}]
+            await asyncio.sleep(0.2)
+            # The promise was already spoken: the tool's handoff line must not be repeated.
+            announce.assert_not_awaited()
         else:
             await asyncio.sleep(0.5)
             assert tool.calls == []
