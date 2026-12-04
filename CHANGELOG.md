@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Optional structured transfer recovery for modular pipelines using the OpenAI-compatible Chat Completions LLM adapter, off by default (`tools.transfer.structured_recovery.enabled`). When a completed reply states a transfer to exactly one configured destination that the caller also named, without calling `blind_transfer`, the engine makes one non-streaming request that offers and requires only `blind_transfer`, and executes the result through the normal tool path only if it is exactly one call to that destination. Otherwise it says a short clarification and does not retry; late results are dropped. The adapter now reports `finish_reason` for streamed and non-streamed responses (#931).
+
 ### Fixed
 
 - A Kokoro model loaded from the local model folder now uses the GPU when CUDA is available, with a logged CPU fallback if GPU placement fails (for example, insufficient VRAM). `KPipeline` only chooses a device when it builds the model itself, so the locally loaded `KModel` stayed on the CPU even on GPU builds, adding seconds of TTS latency per sentence.
@@ -30,8 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP servers can opt in to the engine's own view of the call with `send_call_context: true`: call id, caller ID, called number, Agent and the caller's transcript so far travel with each `tools/call` as request metadata (`_meta["ava/call"]`), never as LLM-written arguments, so a server can keep per-call state and check what the caller actually said. Off by default.
 - MCP servers can opt in to `share_error_text: true` so the LLM hears why a tool failed: an `isError` result then reaches it as "The tool reported an error." plus the server's own error text (trimmed to 300 characters) instead of the generic line alone, letting it act on reasons such as "ask the caller for their name first". The default is unchanged.
 - OpenAI Realtime full-agent GA providers support opt-in Semantic VAD/eagerness and input noise reduction with optional strength through aligned Admin UI, save validation and runtime payloads. Existing Server VAD defaults and other providers remain unchanged; unsupported Push to Talk is no longer offered (#926).
-- Opt-in `tools.transfer.promise_guard` (Admin **Tools → Transfer → Transfer When Promised**, default off) for modular pipelines: when the LLM reply promises a transfer ("putting you through", "transferring you", "connecting you") and names exactly one configured transfer destination but omits the `blind_transfer` call, the engine runs `blind_transfer` to that destination. Applies to streaming and serial pipeline turns, only when the Agent allows `blind_transfer`; replies naming no or several destinations are unchanged.
-- Opt-in `tools.transfer.promise_guard` (Admin **Tools → Transfer → Transfer When Promised**, default off) for modular pipelines: when the LLM reply promises a transfer ("putting you through", "transferring you", "connecting you") and names exactly one configured transfer destination but omits the `blind_transfer` call, the engine runs `blind_transfer` to that destination. Applies to streaming and serial pipeline turns, only when the Agent allows `blind_transfer`; replies naming no or several destinations are unchanged. When a reply already promised the transfer, the tool's own handoff line ("Transferring you to … now.") is no longer spoken as well, so the caller doesn't hear it twice.
 - Conversation completion destinations for `hangup_call.next_step`, global/Agent Admin controls, opt-in survey guidance, and custom dialplan destinations for mid-call blind transfers (#904). Existing calls retain farewell-and-hangup defaults; uncertain redirects preserve caller ownership.
 
 ## [7.7.5] - 2026-11-25

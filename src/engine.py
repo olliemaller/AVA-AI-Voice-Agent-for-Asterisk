@@ -9451,13 +9451,14 @@ class Engine:
         r"\b(?:put(?:ting)?\s+you\s+through|transfer(?:ring)?\s+you|connect(?:ing)?\s+you)\b",
         re.IGNORECASE,
     )
-    # A sentence with one of these is a refusal, an offer or a condition, never a promise:
-    # "I can't transfer you to Sam", "Would you like me to connect you to Sam?", "If you like, I can ...".
+    # A sentence with one of these is a refusal, an offer or a condition, never a statement that a transfer is
+    # happening: "I can't transfer you to Sam", "Would you like me to connect you to Sam?", "If you like, I can ...".
     _TRANSFER_NOT_PROMISE_RE = re.compile(
         r"(?:n't|\b(?:not|cannot|unable|unfortunately|would you|do you|shall i|should i|can i|could i"
         r"|i can|i could|want me|if you|if they|once|when)\b)",
         re.IGNORECASE,
     )
+    TRANSFER_RECOVERY_CLARIFICATION = "Sorry, who would you like me to put you through to?"
 
     @staticmethod
     def _transfer_promise_sentence(text: str) -> str:
@@ -9474,32 +9475,13 @@ class Engine:
         return ""
 
     @staticmethod
-    def _pipeline_transfer_promise_call(
-        assistant_text: str,
-        transfer_cfg: Any,
-        allowed_tools: Any,
-    ) -> Optional[Dict[str, Any]]:
-        """A blind_transfer call for a spoken transfer promise the model made without calling the tool.
-
-        Opt-in via ``tools.transfer.promise_guard``. Fires only when a sentence of the reply states a
-        transfer ("putting you through", "transferring you", "connecting you") and isn't a question,
-        refusal, offer or condition, blind_transfer is allowed for the call, and that sentence names
-        exactly one configured destination (by key or description).
-        """
-        if not isinstance(transfer_cfg, dict):
-            return None
-        if not transfer_cfg.get("enabled") or not transfer_cfg.get("promise_guard"):
-            return None
-        if "blind_transfer" not in set(allowed_tools or []):
-            return None
-        promise = Engine._transfer_promise_sentence(assistant_text)
-        if not promise:
-            return None
+    def _named_transfer_destinations(text: str, transfer_cfg: Dict[str, Any]) -> List[str]:
+        """Configured destination keys named in ``text`` (by key or description, as whole words)."""
 
         def _norm(value: Any) -> str:
             return " ".join(re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).split())
 
-        said = f" {_norm(promise)} "  # the destination must be named in the promise itself
+        said = f" {_norm(text)} "
         hits = []
         for key, dest in (transfer_cfg.get("destinations") or {}).items():
             if not isinstance(dest, dict):
@@ -9507,18 +9489,141 @@ class Engine:
             names = {_norm(key)}
             description = _norm(dest.get("description"))
             if description:
-                names.add(description)
-                names.add(description.removeprefix("the "))
+                names.update({description, description.removeprefix("the ")})
             if any(name and f" {name} " in said for name in names):
                 hits.append(str(key))
-        if len(hits) != 1:
+        return sorted(hits)
+
+    @staticmethod
+    def _transfer_recovery_destination(
+        caller_text: str,
+        reply_text: str,
+        transfer_cfg: Any,
+        allowed_tools: Any,
+    ) -> Optional[str]:
+        """The destination key that opt-in structured transfer recovery may ask the model to call, or None.
+
+        Eligible only when ``tools.transfer.structured_recovery.enabled`` is set, blind_transfer is allowed for
+        the call, a sentence of the reply states a transfer (not a question, refusal, offer or condition) naming
+        exactly one configured destination, and the caller's own utterance names that same destination and no
+        other. The assistant's promise alone never authorises a transfer.
+        """
+        if not isinstance(transfer_cfg, dict) or not transfer_cfg.get("enabled"):
+            return None
+        recovery = transfer_cfg.get("structured_recovery")
+        if not (isinstance(recovery, dict) and recovery.get("enabled")):
+            return None
+        if "blind_transfer" not in set(allowed_tools or []):
+            return None
+        promise = Engine._transfer_promise_sentence(reply_text)
+        if not promise:
+            return None
+        promised = Engine._named_transfer_destinations(promise, transfer_cfg)
+        if len(promised) != 1:
+            return None
+        if Engine._named_transfer_destinations(caller_text, transfer_cfg) != promised:
+            return None
+        return promised[0]
+
+    @staticmethod
+    def _validated_transfer_recovery_call(
+        raw_calls: Any,
+        destination: str,
+        transfer_cfg: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        """The blind_transfer call to execute, only if the recovery returned exactly one valid call to ``destination``."""
+        if not isinstance(raw_calls, list) or len(raw_calls) != 1 or not isinstance(raw_calls[0], dict):
+            return None
+        call = raw_calls[0]
+        if call.get("name") != "blind_transfer":
+            return None
+        try:
+            args = json.loads(call.get("arguments") or "")
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(args, dict) or not isinstance(args.get("destination"), str):
+            return None
+        if Engine._named_transfer_destinations(args["destination"], transfer_cfg) != [destination]:
             return None
         return {
-            "id": f"transfer-promise-{uuid.uuid4().hex[:12]}",
+            "id": f"transfer-recovery-{uuid.uuid4().hex[:12]}",
             "name": "blind_transfer",
-            "parameters": {"destination": hits[0]},
+            "parameters": {"destination": destination},
             "type": "function",
         }
+
+    async def _pipeline_transfer_recovery(
+        self,
+        *,
+        call_id: str,
+        session: CallSession,
+        pipeline: Any,
+        transcript_text: str,
+        context_for_llm: Dict[str, Any],
+        llm_options: Dict[str, Any],
+        response_text: str,
+        finish_reason: Optional[str],
+        newer_input: Callable[[], bool],
+    ) -> Optional[Dict[str, Any]]:
+        """Opt-in recovery for a reply that states a transfer but carries no tool call.
+
+        Returns ``{"tool_call": ...}`` for the normal tool path to execute, ``{"clarify": text}`` when recovery
+        failed closed and the call is still current, or None (not eligible, or the result went stale).
+        """
+        recover = getattr(getattr(pipeline, "llm_adapter", None), "recover_tool_call", None)
+        if recover is None or finish_reason != "stop":
+            return None
+        transfer_cfg = (self._tool_config_for_session(session).get("tools") or {}).get("transfer")
+        destination = self._transfer_recovery_destination(
+            transcript_text, response_text, transfer_cfg, (llm_options or {}).get("tools")
+        )
+        if not destination:
+            return None
+        recovery_cfg = transfer_cfg.get("structured_recovery") or {}
+        try:
+            timeout_sec = max(0.5, float(recovery_cfg.get("timeout_sec", 8)))
+        except (TypeError, ValueError):
+            timeout_sec = 8.0
+        logger.warning(
+            "Reply stated a transfer without a tool call; requesting a structured blind_transfer",
+            call_id=call_id,
+            destination=destination,
+        )
+        try:
+            raw_calls = await asyncio.wait_for(
+                recover(call_id, transcript_text, context_for_llm, llm_options, "blind_transfer"), timeout_sec
+            )
+        except asyncio.TimeoutError:
+            raw_calls = None
+        except Exception:
+            logger.warning("Transfer recovery request failed", call_id=call_id, exc_info=True)
+            raw_calls = None
+
+        latest = await self.session_store.get_by_call_id(call_id)
+        stale = (
+            newer_input()
+            or latest is None
+            or not self._pipeline_output_allowed(call_id, latest, stage="transfer-recovery")
+            or getattr(latest, "conversation_id", None) != getattr(session, "conversation_id", None)
+            or bool(getattr(latest, "caller_stasis_ended", False))
+            or bool(getattr(latest, "pending_deferred_transfer", None))
+            or bool(getattr(latest, "current_action", None))
+            or bool(getattr(latest, "completion_action", None))
+        )
+        if stale:
+            logger.info("Transfer recovery result discarded: the call moved on", call_id=call_id)
+            return None
+        tool_call = self._validated_transfer_recovery_call(raw_calls, destination, transfer_cfg)
+        if tool_call:
+            logger.info("Transfer recovery produced blind_transfer", call_id=call_id, destination=destination)
+            return {"tool_call": tool_call}
+        logger.warning(
+            "Transfer recovery failed closed; asking the caller to confirm",
+            call_id=call_id,
+            destination=destination,
+            returned=len(raw_calls) if isinstance(raw_calls, list) else None,
+        )
+        return {"clarify": str(recovery_cfg.get("clarification") or self.TRANSFER_RECOVERY_CLARIFICATION)}
 
     @staticmethod
     def _is_pipeline_farewell_without_tool(
@@ -19368,19 +19473,31 @@ class Engine:
                                 tools_cfg = (
                                     self._tool_config_for_session(session).get("tools") or {}
                                 )
-                                promised = self._pipeline_transfer_promise_call(
-                                    response_text,
-                                    tools_cfg.get("transfer"),
-                                    (llm_options or {}).get("tools"),
+                                recovery = await self._pipeline_transfer_recovery(
+                                    call_id=call_id,
+                                    session=session,
+                                    pipeline=pipeline,
+                                    transcript_text=transcript_text,
+                                    context_for_llm=context_for_llm,
+                                    llm_options=llm_options,
+                                    response_text=response_text,
+                                    finish_reason=getattr(
+                                        pipeline.llm_adapter, "_finish_reason_by_call", {}
+                                    ).pop(call_id, None),
+                                    newer_input=lambda: not transcript_queue.empty(),
                                 )
-                                if promised:
-                                    logger.warning(
-                                        "Pipeline promised a transfer without calling blind_transfer; transferring",
-                                        call_id=call_id,
-                                        pipeline=pipeline_label,
-                                        destination=promised["parameters"]["destination"],
+                                if recovery and recovery.get("tool_call"):
+                                    # The reply was already spoken and recorded: execute without replaying it.
+                                    tool_calls = [recovery["tool_call"]]
+                                elif recovery and recovery.get("clarify"):
+                                    clarification = recovery["clarify"]
+                                    await self._speak_pipeline_transfer_announcement(
+                                        call_id, pipeline, clarification, {}
                                     )
-                                    tool_calls = [promised]
+                                    conversation_history.append(_ts_msg("assistant", clarification))
+                                    session.conversation_history = list(conversation_history)
+                                    await self.session_store.upsert_call(session)
+                                    return
                                 elif self._is_pipeline_farewell_without_tool(
                                     transcript_text,
                                     response_text,
@@ -19446,20 +19563,23 @@ class Engine:
                         else:
                             response_text = (str(llm_result) or "").strip()
                             tool_calls = []
-                        if not tool_calls and response_text:
-                            promised = self._pipeline_transfer_promise_call(
-                                response_text,
-                                (self._tool_config_for_session(session).get("tools") or {}).get("transfer"),
-                                (llm_options or {}).get("tools"),
+                        if response_text and not tool_calls and isinstance(llm_result, LLMResponse):
+                            recovery = await self._pipeline_transfer_recovery(
+                                call_id=call_id,
+                                session=session,
+                                pipeline=pipeline,
+                                transcript_text=transcript_text,
+                                context_for_llm=context_for_llm,
+                                llm_options=llm_options,
+                                response_text=response_text,
+                                finish_reason=(llm_result.metadata or {}).get("finish_reason"),
+                                newer_input=lambda: not transcript_queue.empty(),
                             )
-                            if promised:
-                                logger.warning(
-                                    "Pipeline promised a transfer without calling blind_transfer; transferring",
-                                    call_id=call_id,
-                                    pipeline=pipeline_label,
-                                    destination=promised["parameters"]["destination"],
-                                )
-                                tool_calls = [promised]
+                            if recovery and recovery.get("tool_call"):
+                                tool_calls = [recovery["tool_call"]]
+                            elif recovery and recovery.get("clarify"):
+                                # Not spoken yet: say the clarification instead of a transfer that won't happen.
+                                response_text = recovery["clarify"]
 
                     # Contexts are the source of truth for tool allowlisting: enforce at execution time too.
                     allowed_tools: set[str] = set()

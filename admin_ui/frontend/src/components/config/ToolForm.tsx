@@ -1577,10 +1577,10 @@ const ToolForm = ({ config, contexts, hangupUsage, onChange, onContextsChange, o
                                         className="mb-0 border border-border rounded-lg p-3 bg-background/50"
                                     />
                                     <FormSwitch
-                                        label="Transfer When Promised"
-                                        description="Pipelines only. If the AI says it is putting the caller through (or transferring or connecting them) and names exactly one destination, but does not call blind_transfer, transfer to that destination. Off by default."
-                                        checked={config.transfer?.promise_guard ?? false}
-                                        onChange={(e) => updateNestedConfig('transfer', 'promise_guard', e.target.checked)}
+                                        label="Recover Promised Transfers"
+                                        description="Pipelines with an OpenAI-compatible LLM only. If the AI says it is putting the caller through to the one destination the caller asked for, but does not call blind_transfer, ask the LLM once more with only blind_transfer allowed. Off by default."
+                                        checked={config.transfer?.structured_recovery?.enabled ?? false}
+                                        onChange={(e) => updateNestedConfig('transfer', 'structured_recovery', { ...(config.transfer?.structured_recovery || {}), enabled: e.target.checked })}
                                         className="mb-0 border border-border rounded-lg p-3 bg-background/50"
                                     />
                                     <TransferHandoffFields
