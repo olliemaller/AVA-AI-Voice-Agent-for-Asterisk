@@ -76,3 +76,29 @@ def test_word_boundaries_avoid_partial_names():
     cfg = _cfg(destinations={"max": {"description": "Max"}})
     assert Engine._pipeline_transfer_promise_call("I'll put you through to Maxine.", cfg, ALLOWED) is None
     assert Engine._pipeline_transfer_promise_call("I'll put you through to Max.", cfg, ALLOWED) is not None
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "I can't transfer you to Maxwell.",
+        "I cannot put you through to the study right now.",
+        "Would you like me to connect you to Maxwell?",
+        "Do you want me to put you through to Maxwell",  # question without the question mark
+        "I can put you through to Maxwell if you like.",
+        "If you'd like, I'll put you through to Maxwell.",
+        "Unfortunately I'm unable to transfer you to Maxwell.",
+        "I'm not able to put you through to Maxwell, but I can take a message.",
+        "Once I have your name, I'll put you through to Maxwell.",
+        "Maxwell's line is busy. I'll put you through now.",  # promise sentence names no destination
+    ],
+)
+def test_refusals_offers_and_conditions_never_transfer(reply):
+    assert Engine._pipeline_transfer_promise_call(reply, _cfg(), ALLOWED) is None
+
+
+def test_promise_sentence_is_found_among_others():
+    reply = "Thanks, Alex. I'll put you through to Maxwell now. Please hold."
+    call = Engine._pipeline_transfer_promise_call(reply, _cfg(), ALLOWED)
+    assert call is not None and call["parameters"] == {"destination": "maxwell"}
+    assert Engine._transfer_promise_sentence("Would you like me to connect you to Maxwell?") == ""
