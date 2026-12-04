@@ -9238,6 +9238,27 @@ class Engine:
         r"\b(?:put(?:ting)?\s+you\s+through|transfer(?:ring)?\s+you|connect(?:ing)?\s+you)\b",
         re.IGNORECASE,
     )
+    # A sentence with one of these is a refusal, an offer or a condition, never a promise:
+    # "I can't transfer you to Sam", "Would you like me to connect you to Sam?", "If you like, I can ...".
+    _TRANSFER_NOT_PROMISE_RE = re.compile(
+        r"(?:n't|\b(?:not|cannot|unable|unfortunately|would you|do you|shall i|should i|can i|could i"
+        r"|i can|i could|want me|if you|if they|once|when)\b)",
+        re.IGNORECASE,
+    )
+
+    @staticmethod
+    def _transfer_promise_sentence(text: str) -> str:
+        """The first sentence of ``text`` that states a transfer is happening, or ''."""
+        for sentence in re.split(r"(?<=[.!?])\s+", str(text or "").strip()):
+            sentence = sentence.strip()
+            if (
+                sentence
+                and not sentence.endswith("?")
+                and Engine._TRANSFER_PROMISE_RE.search(sentence)
+                and not Engine._TRANSFER_NOT_PROMISE_RE.search(sentence)
+            ):
+                return sentence
+        return ""
 
     @staticmethod
     def _pipeline_transfer_promise_call(
@@ -9247,9 +9268,10 @@ class Engine:
     ) -> Optional[Dict[str, Any]]:
         """A blind_transfer call for a spoken transfer promise the model made without calling the tool.
 
-        Opt-in via ``tools.transfer.promise_guard``. Fires only when the reply promises a transfer
-        ("putting you through", "transferring you", "connecting you"), blind_transfer is allowed for
-        the call, and the reply names exactly one configured destination (by key or description).
+        Opt-in via ``tools.transfer.promise_guard``. Fires only when a sentence of the reply states a
+        transfer ("putting you through", "transferring you", "connecting you") and isn't a question,
+        refusal, offer or condition, blind_transfer is allowed for the call, and that sentence names
+        exactly one configured destination (by key or description).
         """
         if not isinstance(transfer_cfg, dict):
             return None
@@ -9257,13 +9279,14 @@ class Engine:
             return None
         if "blind_transfer" not in set(allowed_tools or []):
             return None
-        if not Engine._TRANSFER_PROMISE_RE.search(assistant_text or ""):
+        promise = Engine._transfer_promise_sentence(assistant_text)
+        if not promise:
             return None
 
         def _norm(value: Any) -> str:
             return " ".join(re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).split())
 
-        said = f" {_norm(assistant_text)} "
+        said = f" {_norm(promise)} "  # the destination must be named in the promise itself
         hits = []
         for key, dest in (transfer_cfg.get("destinations") or {}).items():
             if not isinstance(dest, dict):
@@ -19418,7 +19441,7 @@ class Engine:
                                         transfer_message = str(result.get("message") or "").strip()
                                         # The reply already promised this transfer ("putting you through to ..."),
                                         # so don't speak the tool's handoff line as well.
-                                        if transfer_message and Engine._TRANSFER_PROMISE_RE.search(response_text or ""):
+                                        if transfer_message and Engine._transfer_promise_sentence(response_text):
                                             transfer_message = ""
                                         if transfer_message:
                                             try:
