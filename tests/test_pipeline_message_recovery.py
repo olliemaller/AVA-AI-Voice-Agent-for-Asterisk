@@ -111,9 +111,25 @@ async def test_nothing_once_the_tool_already_succeeded_on_this_call():
 
 
 @pytest.mark.asyncio
-async def test_a_failed_earlier_try_still_allows_recovery():
-    session = _session(tool_calls=[{"name": TOOL, "status": "error"}])
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"name": TOOL, "status": "error"},
+        # The MCP call itself succeeded, but the attendant refused the message in its own content.
+        {"name": TOOL, "status": "success", "message": '{"ok": false, "error": "the caller hasn\'t said that name"}'},
+    ],
+)
+async def test_a_failed_or_refused_earlier_try_still_allows_recovery(record):
+    session = _session(tool_calls=[record])
     assert (await _recover(_engine(session), session, _Recovering([_call()])))["tool_call"]
+
+
+@pytest.mark.parametrize(
+    "message, succeeded",
+    [('{"ok": true, "saved": true}', True), ("Message saved.", True), (None, True), ('{"ok": false}', False)],
+)
+def test_tool_record_success_reads_the_tools_own_ok(message, succeeded):
+    assert Engine._tool_record_succeeded({"status": "success", "message": message}) is succeeded
 
 
 @pytest.mark.asyncio

@@ -9698,6 +9698,17 @@ class Engine:
                 return True
         return False
 
+    @staticmethod
+    def _tool_record_succeeded(record: Dict[str, Any]) -> bool:
+        """A success that the tool didn't refuse in its own content (an MCP text result of ``{"ok": false, ...}``)."""
+        if record.get("status") != "success":
+            return False
+        try:
+            content = json.loads(record.get("message") or "")
+        except (TypeError, ValueError):
+            return True
+        return not (isinstance(content, dict) and content.get("ok") is False)
+
     async def _pipeline_message_recovery(
         self,
         *,
@@ -9725,7 +9736,7 @@ class Engine:
         if tool_name not in set((llm_options or {}).get("tools") or []) or not self._message_claim(response_text):
             return None
         if any(
-            isinstance(t, dict) and t.get("name") == tool_name and t.get("status") == "success"
+            isinstance(t, dict) and t.get("name") == tool_name and self._tool_record_succeeded(t)
             for t in getattr(session, "tool_calls", None) or []
         ):
             return None

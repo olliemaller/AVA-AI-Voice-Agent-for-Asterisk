@@ -806,7 +806,7 @@ class OpenAILLMAdapter(LLMComponent):
         options: Dict[str, Any],
         tool_name: str,
     ) -> Optional[List[Dict[str, Any]]]:
-        """One non-streaming request that offers only ``tool_name`` and requires the model to call it.
+        """One non-streaming request with the turn's tools and messages that requires the model to call ``tool_name``.
 
         Used by the engine's opt-in transfer recovery. It has its own policy: no retry, no fallback without
         tools, no prose. Returns the raw tool calls (``name`` and ``arguments`` as sent), or None when the
@@ -815,15 +815,16 @@ class OpenAILLMAdapter(LLMComponent):
         merged = self._compose_options(options)
         if not merged["api_key"] or merged.get("use_realtime"):
             return None
-        merged = dict(merged, tools=[tool_name])
+        # The turn's own tools and messages, unchanged: a different prompt prefix would make a local server
+        # (llama.cpp) re-read the whole conversation instead of reusing its cache. tool_choice forces the target.
         schemas = self._in_call_tool_schemas(merged, tool_registry)
-        if len(schemas) != 1:
+        if tool_name not in [s.get("function", {}).get("name") for s in schemas]:
             return None
         await self._ensure_session()
         assert self._session
         payload = self._build_chat_payload(transcript, context, merged)
         payload["tools"] = schemas
-        payload["tool_choice"] = {"type": "function", "function": {"name": schemas[0]["function"]["name"]}}
+        payload["tool_choice"] = {"type": "function", "function": {"name": tool_name}}
         url = merged["chat_base_url"].rstrip("/") + "/chat/completions"
         try:
             async with self._session.post(

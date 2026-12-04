@@ -1614,8 +1614,8 @@ A turn qualifies only when all of these hold:
   transfer;
 - `blind_transfer` is allowed for the call.
 
-The engine then sends one non-streaming request that offers only `blind_transfer`
-and requires it (`tool_choice` naming the function). The result runs through the
+The engine then sends one non-streaming request with the turn's own messages and tools (unchanged, so a
+local server can reuse its prompt cache) that requires `blind_transfer` (`tool_choice` naming the function). The result runs through the
 normal pipeline tool path, with its allowlist, deferred transfer and announcement
 handling, only if it is exactly one valid `blind_transfer` call whose destination is
 that same key or its description (not merely text containing it). The original reply is not repeated and the caller turn is not
@@ -1650,7 +1650,7 @@ tools:
     timeout_sec: 8
 ```
 
-When a completed reply (finish reason `stop`, no tool call) says a message was saved, noted or will be passed on, the tool is allowed for the call, and it hasn't already succeeded on this call, AVA asks the LLM once more offering only that tool and requiring it. Exactly one well-formed call is run through the normal tool path, so the tool's own checks decide what is saved. The reply isn't repeated and no follow-up reply is spoken. Anything else, a timeout, or newer caller input meanwhile is only logged.
+When a completed reply (finish reason `stop`, no tool call) says a message was saved, noted or will be passed on, the tool is allowed for the call, and it hasn't already succeeded on this call (a result whose text is JSON with `"ok": false` doesn't count), AVA asks the LLM once more with the turn's own messages and tools, requiring that tool. Exactly one well-formed call is run through the normal tool path, so the tool's own checks decide what is saved. The reply isn't repeated and no follow-up reply is spoken. Anything else, a timeout, or newer caller input meanwhile is only logged.
 
 ### Enable Tools per Context / Pipeline (Allowlisting)
 
