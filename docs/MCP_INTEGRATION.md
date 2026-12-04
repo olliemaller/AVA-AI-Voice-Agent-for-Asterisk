@@ -248,6 +248,36 @@ Rule:
 
 - The selected Agent's tool list must contain the **exposed tool names** (the provider-safe names).
 
+## Call Context for MCP Servers (opt-in)
+
+Tool arguments are written by the LLM, so a server can't rely on them for anything that depends on *which*
+call it is (per-call state, caller ID checks, "did the caller actually say this name?"). Set
+`pass_call_context: true` on a server you trust with call data and the engine sends its own view of the call
+with every `tools/call`, as MCP request metadata (`params._meta`), never as arguments:
+
+```yaml
+mcp:
+  servers:
+    house:
+      transport: streamable_http
+      url: http://192.0.2.10:8097/mcp
+      headers:
+        Authorization: "Bearer ${MCP_HOUSE_TOKEN}"
+      pass_call_context: true
+```
+
+```json
+"_meta": {"ava/call": {"call_id": "1796346462.91", "caller_number": "0491570156", "caller_name": "",
+                       "called_number": "991", "agent": "receptionist",
+                       "heard": ["Is Sam there?", "My name is Alex Taylor."]}}
+```
+
+- `call_id`, `caller_number`, `caller_name`, `called_number`: from the Asterisk channel, as in the template
+  variables below. `agent`: the selected Agent slug.
+- `heard`: the caller's own final transcripts on this call (not the agent's replies), oldest first, at most 30.
+- Off by default; servers without it receive exactly what they did before. Works for stdio and Streamable HTTP.
+  Python SDK servers read it from `ctx.request_context.meta`.
+
 ## Template Variables for Prompts
 
 Context prompts and greetings support template variable substitution for call-specific data. This is essential for MCP tools that need caller information (e.g., customer lookup by phone number).
