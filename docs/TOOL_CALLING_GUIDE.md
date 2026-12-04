@@ -1638,6 +1638,20 @@ blind_transfer`, then `Transfer recovery produced blind_transfer`, `Transfer
 recovery failed closed; asking the caller to confirm`, or `Transfer recovery
 result discarded: the call moved on`.
 
+### Optional message recovery
+
+Some local models answer "I've noted that, I'll let Sam know" without calling the message tool, so nothing is saved. With an OpenAI-compatible LLM in a modular pipeline you can turn on one forced retry:
+
+```yaml
+tools:
+  message_recovery:
+    enabled: true                          # default off
+    tool: mcp_attendant_take_message       # the Agent's message tool (must be allowed for the Agent)
+    timeout_sec: 8
+```
+
+When a completed reply (finish reason `stop`, no tool call) says a message was saved, noted or will be passed on, the tool is allowed for the call, and it hasn't already succeeded on this call, AVA asks the LLM once more offering only that tool and requiring it. Exactly one well-formed call is run through the normal tool path, so the tool's own checks decide what is saved. The reply isn't repeated and no follow-up reply is spoken. Anything else, a timeout, or newer caller input meanwhile is only logged.
+
 ### Enable Tools per Context / Pipeline (Allowlisting)
 
 Tools are allowlisted per **context** (and optionally per **pipeline**).
@@ -1973,7 +1987,7 @@ docker logs ai_engine | grep "request_transcript"
 
 **Symptom**: AI says "I'll transfer you" but nothing happens
 
-If the log shows no `blind_transfer` call at all, the model spoke the promise instead of calling the tool. Some local models do this often. With an OpenAI-compatible LLM, turn on **Tools → Transfer → Recover Promised Transfers** (`tools.transfer.structured_recovery.enabled: true`, see Structured transfer recovery above).
+If the log shows no `blind_transfer` call at all, the model spoke the promise instead of calling the tool. Some local models do this often. With an OpenAI-compatible LLM, turn on **Tools → Transfer → Recover Promised Transfers** (`tools.transfer.structured_recovery.enabled: true`, see Optional structured transfer recovery above).
 
 **Checks**:
 ```bash
