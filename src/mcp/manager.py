@@ -291,6 +291,7 @@ class MCPClientManager:
             slow_response_threshold_ms=server_cfg.defaults.slow_response_threshold_ms,
             slow_response_message=server_cfg.defaults.slow_response_message,
             pass_call_context=bool(getattr(server_cfg, "pass_call_context", False)),
+            share_error_text=bool(getattr(server_cfg, "share_error_text", False)),
         )
 
         if tool_cfg:
@@ -305,6 +306,7 @@ class MCPClientManager:
                 slow_response_threshold_ms=tool_cfg.slow_response_threshold_ms if tool_cfg.slow_response_threshold_ms is not None else server_cfg.defaults.slow_response_threshold_ms,
                 slow_response_message=tool_cfg.slow_response_message or server_cfg.defaults.slow_response_message,
                 pass_call_context=bool(getattr(server_cfg, "pass_call_context", False)),
+                share_error_text=bool(getattr(server_cfg, "share_error_text", False)),
             )
 
         if not exposed:

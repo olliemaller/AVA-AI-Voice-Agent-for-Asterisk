@@ -1051,6 +1051,10 @@ class MCPServerConfig(BaseModel):
     # Send the call's engine-known context (call id, caller ID, Agent, caller transcript) with each tools/call
     # as MCP request metadata (params._meta["ava/call"]). Off by default: only for servers you trust with it.
     pass_call_context: bool = Field(default=False)
+    # When a tool result has isError, give the LLM the server's own error text (trimmed) instead of a generic
+    # line, so it can act on the reason (for example "ask the caller for their name first"). Off by default:
+    # only for servers whose error text is written for the conversation, not raw exception output.
+    share_error_text: bool = Field(default=False)
 
 
 class MCPConfig(BaseModel):
