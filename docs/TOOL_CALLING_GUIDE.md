@@ -1653,7 +1653,7 @@ tools:
     timeout_sec: 8
 ```
 
-When a completed reply (finish reason `stop`, no tool call) says a message was saved, noted or will be passed on, the tool is allowed for the call, and it hasn't already succeeded on this call (a result whose text is JSON with `"ok": false` doesn't count), AVA asks the LLM once more with the turn's own messages and tools, requiring that tool. Exactly one well-formed call is run through the normal tool path, so the tool's own checks decide what is saved. The reply isn't repeated and no follow-up reply is spoken. Anything else, a timeout, or newer caller input meanwhile is only logged.
+When a completed reply (finish reason `stop`, no tool call) says a message was saved, noted or will be passed on (a regex check, so other turns cost nothing), the tool is allowed for the call, and it hasn't already succeeded on this call (a result whose text is JSON with `"ok": false` doesn't count), AVA asks the LLM once more in the background with the turn's own messages and tools, requiring that tool (`max_tokens` 160 by default, set `max_tokens` here to change it). The turn, its playback and the caller's next turn don't wait for it. Exactly one well-formed call is executed (the tool's own checks decide what is saved) unless the message was saved meanwhile; this still happens if the caller hangs up first. The reply isn't repeated and no follow-up reply is spoken. Anything else or a timeout is only logged.
 
 ### Enable Tools per Context / Pipeline (Allowlisting)
 

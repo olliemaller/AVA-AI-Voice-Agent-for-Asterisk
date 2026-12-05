@@ -157,6 +157,66 @@ def test_destination_match_is_whole_words():
     assert Engine._named_transfer_destinations("SALES-team", TRANSFER) == ["sales"]
 
 
+HOUSE = {
+    "enabled": True,
+    "structured_recovery": {"enabled": True},
+    "destinations": {
+        "maxwell": {"type": "extension", "target": "107", "description": "Maxwell"},
+        "pantry": {"type": "extension", "target": "102", "description": "the pantry", "aliases": ["kitchen"]},
+        "oliver": {"type": "extension", "target": "103", "description": "Oliver"},
+    },
+}
+
+
+def test_a_name_split_by_speech_recognition_still_matches():
+    assert Engine._named_transfer_destinations("put me through the max well", HOUSE) == ["maxwell"]
+    assert Engine._named_transfer_destinations("O liver please", HOUSE) == ["oliver"]
+    assert Engine._named_transfer_destinations("the maximum wellness", HOUSE) == []
+    assert (
+        Engine._transfer_recovery_destination(
+            "Can you put me through the max well?", "I'll put you through to Maxwell straight away.", HOUSE, TOOLS
+        )
+        == "maxwell"
+    )
+
+
+def test_destination_aliases_match_and_validate():
+    assert Engine._named_transfer_destinations("the kitchen phone", HOUSE) == ["pantry"]
+    assert Engine._named_transfer_destinations("the kitchen", {"destinations": {"p": {"aliases": "kitchen"}}}) == ["p"]
+    assert Engine._transfer_recovery_destination(
+        "Put me through to the kitchen", "I'll put you through to the kitchen.", HOUSE, TOOLS
+    ) == "pantry"
+    assert Engine._validated_transfer_recovery_call([_blind("kitchen")], "pantry", HOUSE)
+
+
+PROMISED_MAXWELL = "I'll put you through to Maxwell straight away."
+RETRY_MAXWELL = "I'm sorry about that. Let me try again to connect you to Maxwell."
+
+
+@pytest.mark.parametrize(
+    "caller",
+    ["still haven't put me through.", "You haven't put me through to Maxwell yet", "I'm still not connected"],
+)
+def test_a_complaint_after_a_promise_to_the_same_destination_is_a_request(caller):
+    assert Engine._transfer_recovery_destination(caller, RETRY_MAXWELL, HOUSE, TOOLS, PROMISED_MAXWELL) == "maxwell"
+
+
+@pytest.mark.parametrize(
+    "caller, previous",
+    [
+        ("still haven't put me through.", ""),  # nothing was promised before
+        ("still haven't put me through.", "I'll put you through to Oliver."),  # a different destination
+        ("still haven't put me through.", "Would you like me to put you through to Maxwell?"),  # only an offer
+        ("You haven't put me through to Oliver", PROMISED_MAXWELL),  # names another destination
+        ("Please don't transfer me to Maxwell", PROMISED_MAXWELL),  # a refusal, not a complaint
+        ("You haven't put me through, never mind", PROMISED_MAXWELL),
+        ("You haven't put me through. What are your hours?", PROMISED_MAXWELL),
+    ],
+)
+def test_a_complaint_needs_the_earlier_promise_and_no_refusal(caller, previous):
+    assert Engine._transfer_recovery_destination(caller, RETRY_MAXWELL, HOUSE, TOOLS, previous) is None
+
+
 # ── Validation of the recovery result ──
 
 

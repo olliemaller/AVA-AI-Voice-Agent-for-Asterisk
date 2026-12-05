@@ -1,7 +1,7 @@
 """Opt-in message recovery: a reply says the caller's message is saved, but the model never called the tool.
 
-One forced request for the configured message tool; the call runs through the normal tool path (so the tool's
-own checks decide what is saved), with no follow-up reply and nothing extra said when it fails.
+One forced request for the configured message tool runs in the background (it never holds up the turn); the
+tool is then executed directly (so its own checks decide what is saved), with nothing extra said.
 """
 
 import asyncio
@@ -31,26 +31,41 @@ def _call(name=TOOL, args=ARGS):
     return {"name": name, "arguments": json.dumps(args) if isinstance(args, dict) else args}
 
 
-def _engine(session, tools_cfg=CFG):
+class _SavingTool:
+    def __init__(self, delay=0.0):
+        self.calls, self.delay = [], delay
+
+    async def execute(self, parameters, context):
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        self.calls.append(dict(parameters))
+        return {"status": "success", "message": '{"ok": true}'}
+
+
+def _engine(session, tools_cfg=CFG, tool=None):
     engine = Engine.__new__(Engine)
     engine.session_store = _Store(session)
     engine._tool_config_for_session = lambda s: {"tools": tools_cfg}
-    engine._pipeline_output_allowed = lambda *a, **k: True
+    engine.ari_client = None
+    engine.tool = tool or _SavingTool()
+    registry = SimpleNamespace(get=lambda name: engine.tool if name == TOOL else None, canonicalize_tool_name=str)
+    engine._tool_registry_for_session = lambda s: registry
     return engine
 
 
-async def _recover(engine, session, llm, *, reply=REPLY, finish="stop", newer=False, tools=(TOOL,)):
-    return await engine._pipeline_message_recovery(
+async def _recover(engine, session, llm, *, reply=REPLY, finish="stop", tools=(TOOL,)):
+    """Starts the recovery; returns the tool's result once the background task ends (or None if not started)."""
+    task = engine._pipeline_message_recovery(
         call_id="c1",
         session=session,
         pipeline=SimpleNamespace(llm_adapter=llm),
         transcript_text="Could Sam call me back about Saturday?",
         context_for_llm={"prior_messages": []},
-        llm_options={"tools": list(tools)},
+        llm_options={"tools": list(tools), "max_tokens": 200},
         response_text=reply,
         finish_reason=finish,
-        newer_input=lambda: newer,
     )
+    return None if task is None else await task
 
 
 @pytest.mark.parametrize(
@@ -85,9 +100,44 @@ def test_not_claims(reply):
 async def test_a_claim_without_the_tool_recovers_one_call():
     session = _session()
     llm = _Recovering([_call()])
-    result = await _recover(_engine(session), session, llm)
-    assert result["tool_call"]["name"] == TOOL and result["tool_call"]["parameters"] == ARGS
+    engine = _engine(session)
+    result = await _recover(engine, session, llm)
+    assert result["status"] == "success" and engine.tool.calls == [ARGS]
     assert llm.requests == [("Could Sam call me back about Saturday?", TOOL)]
+
+
+@pytest.mark.asyncio
+async def test_recovery_does_not_block_the_turn_and_caps_tokens():
+    session = _session()
+    seen = {}
+
+    class _Slow(_Recovering):
+        async def recover_tool_call(self, call_id, transcript, context, options, tool_name):
+            seen["max_tokens"] = options.get("max_tokens")
+            return await super().recover_tool_call(call_id, transcript, context, options, tool_name)
+
+    engine = _engine(session)
+    task = engine._pipeline_message_recovery(
+        call_id="c1", session=session, pipeline=SimpleNamespace(llm_adapter=_Slow([_call()], delay=0.3)),
+        transcript_text="t", context_for_llm={}, llm_options={"tools": [TOOL]}, response_text=REPLY,
+        finish_reason="stop",
+    )
+    assert isinstance(task, asyncio.Task) and not task.done()  # returned at once, before the LLM answered
+    await task
+    assert seen["max_tokens"] == 160 and engine.tool.calls == [ARGS]
+
+
+@pytest.mark.asyncio
+async def test_a_message_saved_while_recovery_ran_is_not_saved_twice():
+    session = _session()
+    llm = _Recovering([_call()], delay=0.1)
+    engine = _engine(session)
+    task = engine._pipeline_message_recovery(
+        call_id="c1", session=session, pipeline=SimpleNamespace(llm_adapter=llm), transcript_text="t",
+        context_for_llm={}, llm_options={"tools": [TOOL]}, response_text=REPLY, finish_reason="stop",
+    )
+    session.tool_calls = [{"name": TOOL, "status": "success"}]  # the model called it itself on the next turn
+    assert await task is None and engine.tool.calls == []
 
 
 @pytest.mark.asyncio
@@ -121,7 +171,7 @@ async def test_nothing_once_the_tool_already_succeeded_on_this_call():
 )
 async def test_a_failed_or_refused_earlier_try_still_allows_recovery(record):
     session = _session(tool_calls=[record])
-    assert (await _recover(_engine(session), session, _Recovering([_call()])))["tool_call"]
+    assert (await _recover(_engine(session), session, _Recovering([_call()])))["status"] == "success"
 
 
 @pytest.mark.parametrize(
@@ -133,12 +183,12 @@ def test_tool_record_success_reads_the_tools_own_ok(message, succeeded):
 
 
 @pytest.mark.asyncio
-async def test_stale_results_are_dropped():
+async def test_the_message_is_still_saved_after_the_caller_hangs_up():
     session = _session()
-    assert await _recover(_engine(session), session, _Recovering([_call()]), newer=True) == {"stale": True}
     gone = _engine(session)
     gone.session_store = _Store(None)
-    assert await _recover(gone, session, _Recovering([_call()])) == {"stale": True}
+    assert (await _recover(gone, session, _Recovering([_call()])))["status"] == "success"
+    assert gone.tool.calls == [ARGS]
 
 
 @pytest.mark.asyncio
